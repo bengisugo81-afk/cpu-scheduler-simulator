@@ -1,0 +1,171 @@
+<!DOCTYPE html>
+<html lang="tr">
+<head>
+<meta charset="UTF-8">
+<title>CPU Zamanlama Simülatörü</title>
+<style>
+  body { font-family: Arial, sans-serif; max-width: 760px; margin: 20px auto; padding: 0 12px; }
+  table { border-collapse: collapse; width: 100%; margin: 8px 0 16px; }
+  th, td { border: 1px solid #ccc; padding: 6px; text-align: center; }
+  th { background: #f0f0f0; }
+  #gantt { display: flex; margin: 10px 0 30px; }
+  .kutu { height: 40px; color: white; font-weight: bold; display: flex; align-items: center;
+          justify-content: center; border-right: 1px solid white; position: relative; }
+  .kutu span { position: absolute; bottom: -20px; left: -4px; font-size: 12px; color: black; font-weight: normal; }
+</style>
+</head>
+<body>
+
+<h2>CPU Zamanlama Simülatörü</h2>
+
+<label>Algoritma:
+  <select id="algo">
+    <option value="FCFS">FCFS</option>
+    <option value="SJF">SJF</option>
+    <option value="RR">Round Robin</option>
+  </select>
+</label>
+<label> Quantum (sadece RR): <input type="number" id="quantum" value="2" min="1" style="width:50px"></label>
+<button onclick="calistir()">Simülasyonu Çalıştır</button>
+
+<h3>Process Listesi</h3>
+<table id="liste"></table>
+
+<h3>Gantt Şeması</h3>
+<div id="gantt"></div>
+
+<h3>Sonuçlar</h3>
+<table id="sonuc"></table>
+<p id="ortalama"></p>
+
+<script>
+// Process'ler: id, varış zamanı (at), çalışma süresi (bt)
+const processler = [
+  { id: 1, at: 0, bt: 5 },
+  { id: 2, at: 1, bt: 3 },
+  { id: 3, at: 2, bt: 8 },
+  { id: 4, at: 3, bt: 2 }
+];
+const renkler = ["#2563eb", "#dc2626", "#16a34a", "#d97706"];
+
+// Process listesini tabloya yaz (değerler kutulara yazılır, kullanıcı değiştirebilir)
+let html = "<tr><th>Process</th><th>Varış (AT)</th><th>Çalışma (BT)</th></tr>";
+processler.forEach(p => {
+  html += `<tr><td>P${p.id}</td>
+    <td><input type="number" id="at${p.id}" value="${p.at}" min="0" style="width:60px"></td>
+    <td><input type="number" id="bt${p.id}" value="${p.bt}" min="1" style="width:60px"></td></tr>`;
+});
+document.getElementById("liste").innerHTML = html;
+
+// ---------- FCFS: önce gelen önce çalışır ----------
+function fcfs(liste) {
+  const bloklar = [];
+  let zaman = 0;
+  const sirali = [...liste].sort((a, b) => a.at - b.at);
+  for (const p of sirali) {
+    if (zaman < p.at) zaman = p.at;            // CPU boşta bekler
+    p.bitis = zaman + p.bt;
+    p.ilk = zaman;
+    bloklar.push({ id: p.id, bas: zaman, bit: p.bitis });
+    zaman = p.bitis;
+  }
+  return bloklar;
+}
+
+// ---------- SJF: hazır olanlar arasında en kısa işi seç (kesmesiz) ----------
+function sjf(liste) {
+  const bloklar = [];
+  let zaman = 0, biten = 0;
+  while (biten < liste.length) {
+    const hazir = liste.filter(p => !p.bitis && p.at <= zaman);
+    if (hazir.length === 0) { zaman++; continue; }
+    hazir.sort((a, b) => a.bt - b.bt);
+    const p = hazir[0];
+    p.ilk = zaman;
+    p.bitis = zaman + p.bt;
+    bloklar.push({ id: p.id, bas: zaman, bit: p.bitis });
+    zaman = p.bitis;
+    biten++;
+  }
+  return bloklar;
+}
+
+// ---------- Round Robin: her process en fazla 'quantum' kadar çalışır ----------
+function roundRobin(liste, quantum) {
+  const bloklar = [];
+  const kuyruk = [];
+  const eklendi = new Set();
+  liste.forEach(p => p.kalan = p.bt);
+  let zaman = 0, biten = 0;
+
+  function gelenleriEkle() {
+    liste.forEach(p => {
+      if (p.at <= zaman && !eklendi.has(p.id)) { eklendi.add(p.id); kuyruk.push(p); }
+    });
+  }
+
+  gelenleriEkle();
+  while (biten < liste.length) {
+    if (kuyruk.length === 0) { zaman++; gelenleriEkle(); continue; }
+    const p = kuyruk.shift();
+    if (p.ilk === undefined) p.ilk = zaman;
+    const sure = Math.min(quantum, p.kalan);
+    bloklar.push({ id: p.id, bas: zaman, bit: zaman + sure });
+    zaman += sure;
+    p.kalan -= sure;
+    gelenleriEkle();                           // yeni gelenler kuyruğa girer
+    if (p.kalan > 0) kuyruk.push(p);           // bitmediyse kuyruğun sonuna
+    else { p.bitis = zaman; biten++; }
+  }
+  return bloklar;
+}
+
+// ---------- Çalıştır ve ekrana çiz ----------
+function calistir() {
+  // Kutulardaki güncel değerleri oku
+  const liste = processler.map(p => ({
+    id: p.id,
+    at: Number(document.getElementById("at" + p.id).value) || 0,
+    bt: Math.max(1, Number(document.getElementById("bt" + p.id).value) || 1)
+  }));
+  const algo = document.getElementById("algo").value;
+  const q = Number(document.getElementById("quantum").value) || 1;
+
+  let bloklar;
+  if (algo === "FCFS") bloklar = fcfs(liste);
+  else if (algo === "SJF") bloklar = sjf(liste);
+  else bloklar = roundRobin(liste, q);
+
+  // Gantt şeması
+  const gantt = document.getElementById("gantt");
+  gantt.innerHTML = "";
+  bloklar.forEach(b => {
+    const d = document.createElement("div");
+    d.className = "kutu";
+    d.style.width = (b.bit - b.bas) * 40 + "px";
+    d.style.background = renkler[b.id - 1];
+    d.innerHTML = `P${b.id}<span>${b.bas}</span>`;
+    gantt.appendChild(d);
+  });
+  const son = bloklar[bloklar.length - 1].bit;
+  gantt.lastChild.innerHTML += `<span style="left:auto;right:-4px">${son}</span>`;
+
+  // Sonuç tablosu: TAT = bitiş - varış, WT = TAT - BT
+  let toplamTat = 0, toplamWt = 0;
+  let t = "<tr><th>Process</th><th>Bitiş</th><th>Turnaround</th><th>Bekleme</th></tr>";
+  liste.forEach(p => {
+    const tat = p.bitis - p.at;
+    const wt = tat - p.bt;
+    toplamTat += tat; toplamWt += wt;
+    t += `<tr><td>P${p.id}</td><td>${p.bitis}</td><td>${tat}</td><td>${wt}</td></tr>`;
+  });
+  document.getElementById("sonuc").innerHTML = t;
+  document.getElementById("ortalama").innerHTML =
+    `<b>Ortalama Turnaround:</b> ${(toplamTat / liste.length).toFixed(2)} &nbsp; ` +
+    `<b>Ortalama Bekleme:</b> ${(toplamWt / liste.length).toFixed(2)}`;
+}
+
+calistir();   // sayfa açılınca bir kez çalıştır
+</script>
+</body>
+</html>
